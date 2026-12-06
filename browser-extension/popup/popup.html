@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vibe-Translator</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="vt-popup">
+    <header class="vt-header">
+      <div class="vt-brand">
+        <button id="brand-mark" class="vt-logo vt-hairline-btn" type="button" aria-label="Vibe-Translator">
+          <span class="vt-hairline-face" aria-hidden="true">
+            <span class="vt-hairline-sheen"></span>
+            <svg class="vt-hairline-svg" viewBox="0 0 28 28" fill="none">
+              <path class="vt-hl-sil" d="M14 3L23.5 8.5V19.5L14 25L4.5 19.5V8.5L14 3Z" stroke-width="1.3" stroke-linejoin="round"/>
+              <path class="vt-hl-crease" d="M7.2 10.1L14 6.2L20.8 10.1" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+              <path class="vt-hl-hi" d="M9.5 11L14 19.4L18.5 11" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+        </button>
+        <div class="vt-brand-text">
+          <h1>Vibe-Translator</h1>
+          <div class="vt-status-row">
+            <span id="status-dot" class="vt-status-dot is-active" aria-hidden="true"></span>
+            <span id="status-badge" class="vt-badge is-active">Active · Free Mode</span>
+          </div>
+        </div>
+      </div>
+      <label class="vt-switch" title="Toggle Vibe-Translator">
+        <input type="checkbox" id="master-toggle" aria-label="Enable Vibe-Translator">
+        <span class="vt-slider"></span>
+      </label>
+    </header>
+
+    <main class="vt-body">
+      <div class="vt-mode-toggle" role="group" aria-label="Translation mode">
+        <button id="mode-free" type="button" aria-pressed="true">Free Mode</button>
+        <button id="mode-ai" type="button" aria-pressed="false">AI Mode</button>
+      </div>
+
+      <div class="vt-language-stack">
+        <div class="vt-field">
+          <label for="my-lang">My Language</label>
+          <select id="my-lang"></select>
+        </div>
+        <div class="vt-field">
+          <label for="reply-lang">Reply Language</label>
+          <select id="reply-lang"></select>
+        </div>
+      </div>
+
+      <section id="ai-panel" class="vt-ai-panel" hidden>
+        <button id="add-key-toggle" class="vt-add-key" type="button">+ Add API Key</button>
+        <div id="add-key-row" class="vt-add-key-row" hidden>
+          <div class="vt-key-entry">
+            <input id="api-key-input" type="password" autocomplete="off" placeholder="Paste API key" aria-label="API key">
+            <button id="toggle-key-visibility" type="button" aria-label="Show API key" aria-pressed="false">Show</button>
+          </div>
+          <div id="manual-key-fields" class="vt-manual-key-fields" hidden>
+            <select id="manual-provider" aria-label="Provider">
+              <option value="">Choose provider</option>
+              <option value="gemini">Gemini</option>
+              <option value="openai">OpenAI</option>
+              <option value="groq">Groq</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="anthropic">Claude</option>
+            </select>
+            <input id="custom-key-name" type="text" maxlength="40" autocomplete="off" placeholder="Custom name" aria-label="Custom name">
+          </div>
+          <button id="add-key" type="button">Add</button>
+        </div>
+        <div id="ai-keys" class="vt-ai-keys"></div>
+        <div id="ai-error" class="vt-inline-error" role="status" hidden></div>
+      </section>
+    </main>
+
+    <footer id="vt-footer" class="vt-footer" aria-live="polite">
+      <button id="footer-prev" class="vt-footer-nav" type="button" aria-label="Previous tip">
+        <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7.5 2.5 4 6l3.5 3.5"/>
+        </svg>
+      </button>
+      <span id="footer-tip" class="vt-footer-tip"></span>
+      <button id="footer-next" class="vt-footer-nav" type="button" aria-label="Next tip">
+        <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4.5 2.5 8 6 4.5 9.5"/>
+        </svg>
+      </button>
+    </footer>
+  </div>
+
+  <script src="../shared/constants.js"></script>
+  <script src="../shared/storage.js"></script>
+  <script src="../shared/ai-key-utils.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

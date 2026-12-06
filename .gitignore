@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+*.log
+AUDIT.md
+/coverage/
+/.nyc_output/
+/test-results/
+/playwright-report/
+/local-test-artifacts/
+/dist/
+
+AGENTS.md
+PLAN.md
