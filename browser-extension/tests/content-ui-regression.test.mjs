@@ -878,3 +878,81 @@ test('reply shortcut supports capture keydown + command dedup, full textarea dra
   assert.ok(toast);
   assert.match(toast.textContent, /Focus a reply box/i);
 });
+
+test('single Ctrl+Shift+Space press completes replacement even when Space/Shift keyup fires mid-flight', async () => {
+  const ctx = createContentContext(true);
+  const { sandbox, document, documentListeners } = ctx;
+  let nowTick = 70000;
+  sandbox.Date.now = () => nowTick;
+
+  let resolveFirst;
+  sandbox.chrome.runtime.sendMessage = () => new Promise((resolve) => {
+    resolveFirst = resolve;
+  });
+
+  const textarea = {
+    nodeType: 1,
+    tagName: 'TEXTAREA',
+    type: 'textarea',
+    value: 'Hola amigo',
+    selectionStart: 0,
+    selectionEnd: 4,
+    disabled: false,
+    readOnly: false,
+    isConnected: true,
+    events: [],
+    focus() {},
+    setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; },
+    dispatchEvent(evt) { this.events.push(evt.type); },
+    getBoundingClientRect: () => ({ left: 40, top: 80, right: 240, bottom: 120, width: 200, height: 40 })
+  };
+
+  document.activeElement = textarea;
+  documentListeners.get('keydown')[0]({
+    isTrusted: true,
+    ctrlKey: true,
+    shiftKey: true,
+    code: 'Space',
+    preventDefault() {},
+    stopPropagation() {}
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(typeof resolveFirst, 'function', 'draft translation request must be in flight');
+
+  // Simulate normal key releases while the first uncached request is still pending.
+  for (const fn of documentListeners.get('keyup') || []) {
+    fn({ key: ' ', code: 'Space', ctrlKey: true, shiftKey: true, composedPath: () => [textarea] });
+    fn({ key: 'Shift', code: 'ShiftLeft', ctrlKey: true, shiftKey: false, composedPath: () => [textarea] });
+    fn({ key: 'Control', code: 'ControlLeft', ctrlKey: false, shiftKey: false, composedPath: () => [textarea] });
+  }
+
+  resolveFirst({ ok: true, translation: 'Hello', detectedLang: 'es', engine: 'google' });
+  await new Promise((resolve) => setTimeout(resolve, 15));
+
+  assert.equal(textarea.value, 'Hello amigo');
+  const shadowRoot = document.documentElement.children[0].shadowRoot;
+  const toast = shadowRoot.children.find((child) => child.classList.contains('vt-toast'));
+  assert.ok(toast);
+  assert.equal(toast.textContent, '✓ Draft translated');
+
+  // Escape while a draft request is in flight still cancels cleanly without replacing text.
+  nowTick += 1000;
+  let resolveSecond;
+  sandbox.chrome.runtime.sendMessage = () => new Promise((resolve) => {
+    resolveSecond = resolve;
+  });
+  textarea.selectionStart = 0;
+  textarea.selectionEnd = 0;
+  documentListeners.get('keydown')[0]({
+    isTrusted: true,
+    ctrlKey: true,
+    shiftKey: true,
+    code: 'Space',
+    preventDefault() {},
+    stopPropagation() {}
+  });
+  documentListeners.get('keydown')[0]({ key: 'Escape' });
+  resolveSecond({ ok: true, translation: 'Should not apply', detectedLang: 'en', engine: 'google' });
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(textarea.value, 'Hello amigo');
+});

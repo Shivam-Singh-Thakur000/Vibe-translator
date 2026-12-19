@@ -13,8 +13,11 @@
   const TRANSLATION_THROTTLE_MS = 500;
 
   let settings = { ...VT.DEFAULT_SETTINGS };
+  let settingsInitialized = false;
+  let settingsReady = null;
   let lastPointer = { x: 120, y: 120 };
   let activeRequestId = 0;
+  let inFlightDraftRequestId = null;
   let lastDraftTriggerAt = null;
   const translationThrottle = { lastStartedAt: null };
 
@@ -209,12 +212,15 @@
         showRequestError({ left: 8, right: 8, top: 8, bottom: 8 }, error);
         return;
       }
+    } finally {
+      settingsInitialized = true;
     }
     try {
       VT.storage.onSettingsChanged((next) => {
         settings = next;
         if (!settings.enabled) {
           activeRequestId++;
+          inFlightDraftRequestId = null;
           VT.ui.hideSelectionButton();
           VT.ui.hideDraftWaveOverlay?.(true);
           VT.ui.hideTooltip();
@@ -553,6 +559,7 @@
     }
     if (!allowTranslationRequest(Date.now(), translationThrottle)) return;
     const requestId = ++activeRequestId;
+    inFlightDraftRequestId = requestId;
     VT.ui.setButtonLoading('replace');
     VT.ui.showDraftWaveOverlay?.(getDraftOverlayRect(snapshot), snapshot.text);
 
@@ -566,19 +573,22 @@
         direction: 'outgoing'
       });
     } catch (error) {
-      if (!isCurrentRequest(requestId, activeRequestId)) {
-        VT.ui.hideDraftWaveOverlay?.(true);
-        return;
-      }
+      if (inFlightDraftRequestId === requestId) inFlightDraftRequestId = null;
       VT.ui.hideDraftWaveOverlay?.(true);
       VT.ui.setButtonLoading(null);
+      if (!isCurrentRequest(requestId, activeRequestId)) {
+        return;
+      }
       VT.ui.hideSelectionButton();
       showRequestError(anchor, error);
       return;
     }
 
+    if (inFlightDraftRequestId === requestId) inFlightDraftRequestId = null;
+
     if (!isCurrentRequest(requestId, activeRequestId)) {
       VT.ui.hideDraftWaveOverlay?.(true);
+      VT.ui.setButtonLoading(null);
       return;
     }
 
@@ -631,6 +641,7 @@
     }
 
     activeRequestId++;
+    inFlightDraftRequestId = null;
     if (!settings.enabled) return;
     if (VT.ui.isDragging && VT.ui.isDragging()) return;
     if (VT.ui.isInsideExtensionUI(event?.target)) return;
@@ -663,6 +674,13 @@
 
   document.addEventListener('mouseup', (e) => handleSelectionEvent(e, false), true);
   document.addEventListener('keyup', (e) => {
+    // Ignore key releases from the active Ctrl/Cmd+Shift+Space draft shortcut so they do not cancel its request.
+    if (
+      inFlightDraftRequestId !== null
+      && (e.key === 'Shift' || e.key === 'Control' || e.key === 'Meta' || e.code === 'Space' || e.key === ' ')
+    ) {
+      return;
+    }
     if (e.shiftKey || e.key === 'Shift' || (e.ctrlKey && e.key.toLowerCase() === 'a')) {
       handleSelectionEvent(e, true);
     }
@@ -671,13 +689,14 @@
   document.addEventListener('mousedown', (e) => {
     if (VT.ui.isExtensionUIEvent?.(e)) return;
     activeRequestId++;
+    inFlightDraftRequestId = null;
     VT.ui.hideSelectionButton();
     VT.ui.hideDraftWaveOverlay?.(true);
     VT.ui.hideTooltip();
   }, true);
 
   async function triggerActiveDraftTranslation(source = 'keydown') {
-    if (!settings.enabled) return false;
+    if (settingsInitialized && !settings.enabled) return false;
     if (source === 'command' && typeof document.hasFocus === 'function' && !document.hasFocus()) {
       return false;
     }
@@ -690,20 +709,24 @@
 
     const selSnap = getSelectionSnapshot();
     const snapshot = (selSnap && selSnap.isEditable) ? selSnap : getDraftSnapshot();
+    lastDraftTriggerAt = now;
+
+    if (!settingsInitialized && settingsReady) {
+      await settingsReady;
+    }
+    if (!settings.enabled) return false;
+
     if (!snapshot) {
       if (selSnap && !selSnap.isEditable) {
-        lastDraftTriggerAt = now;
         lastPointer = { ...lastPointer, fromKeyboard: true };
         const anchor = getAnchorFromSelection(window.getSelection?.(), null);
         await requestTranslationAndShow(selSnap.text, anchor, settings.myLang);
         return true;
       }
-      lastDraftTriggerAt = now;
       VT.ui.showToast?.(getAnchorFromSelection(null, active), 'Focus a reply box or select text');
       return false;
     }
 
-    lastDraftTriggerAt = now;
     lastPointer = { ...lastPointer, fromKeyboard: true };
     const anchor = getAnchorFromSelection(null, snapshot.el || snapshot.rootEl);
     await requestTranslationAndReplace(snapshot, anchor, true);
@@ -722,6 +745,7 @@
     }
     if (e.key === 'Escape') {
       activeRequestId++;
+      inFlightDraftRequestId = null;
       VT.ui.hideSelectionButton();
       VT.ui.hideDraftWaveOverlay?.(true);
       VT.ui.hideTooltip();
@@ -763,5 +787,5 @@
     });
   });
 
-  initSettings();
+  settingsReady = initSettings();
 })(globalThis);

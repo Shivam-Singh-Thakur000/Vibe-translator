@@ -8,8 +8,10 @@
   const brandMark = document.getElementById('brand-mark');
   const statusDot = document.getElementById('status-dot');
   const statusBadge = document.getElementById('status-badge');
-  const myLangSelect = document.getElementById('my-lang');
-  const replyLangSelect = document.getElementById('reply-lang');
+  const myLangTrigger = document.getElementById('my-lang');
+  const myLangList = document.getElementById('my-lang-list');
+  const replyLangTrigger = document.getElementById('reply-lang');
+  const replyLangList = document.getElementById('reply-lang-list');
   const freeModeButton = document.getElementById('mode-free');
   const aiModeButton = document.getElementById('mode-ai');
   const aiPanel = document.getElementById('ai-panel');
@@ -29,11 +31,15 @@
   const keyUtils = VT.aiKeyUtils;
   const FOOTER_ROTATE_MS = 4500;
   const FOOTER_FADE_MS = 180;
+  const DROPDOWN_INACTIVITY_MS = 50000;
   let settings = { ...VT.DEFAULT_SETTINGS };
   let savedKeys = [];
   let footerTipIndex = 0;
   let footerIntervalId = null;
   let footerFadeTimerId = null;
+  let openDropdown = null;
+  let myLangDropdown = null;
+  let replyLangDropdown = null;
 
   function prefersReducedMotion() {
     try {
@@ -163,7 +169,7 @@
 
   function startFooterRotation() {
     stopFooterRotation();
-    if (!footerTip || prefersReducedMotion()) return;
+    if (!footerTip || prefersReducedMotion() || openDropdown) return;
     footerIntervalId = setInterval(() => {
       const tips = VT.getFooterTips(settings.myLang);
       footerTipIndex = (footerTipIndex + 1) % tips.length;
@@ -219,14 +225,202 @@
     return svg;
   }
 
-  function populateSelect(selectEl) {
-    selectEl.textContent = '';
-    for (const lang of VT.LANGUAGES) {
-      const opt = document.createElement('option');
-      opt.value = lang.code;
-      opt.textContent = lang.name;
-      selectEl.appendChild(opt);
+  function getLanguageLabel(code) {
+    const match = VT.LANGUAGES.find((lang) => lang.code === code);
+    return match ? match.name : String(code || '');
+  }
+
+  function createLanguageDropdown(triggerEl, menuEl, onSelect) {
+    let selectedCode = VT.DEFAULT_SETTINGS.myLang;
+    let activeIndex = 0;
+    let inactivityTimerId = null;
+    const optionEls = [];
+    const checkEls = [];
+    const valueEl = triggerEl.querySelector?.('.vt-select-value') || triggerEl;
+
+    function clearInactivityTimer() {
+      if (inactivityTimerId !== null) {
+        clearTimeout(inactivityTimerId);
+        inactivityTimerId = null;
+      }
     }
+
+    function resetInactivityTimer() {
+      clearInactivityTimer();
+      inactivityTimerId = setTimeout(() => {
+        inactivityTimerId = null;
+        close(false);
+      }, DROPDOWN_INACTIVITY_MS);
+    }
+
+    function updateOptionStates() {
+      for (let i = 0; i < optionEls.length; i++) {
+        const opt = optionEls[i];
+        const isSelected = opt.getAttribute('data-value') === selectedCode;
+        opt.setAttribute('aria-selected', String(isSelected));
+        opt.classList.toggle('is-active', i === activeIndex);
+        checkEls[i].textContent = isSelected ? '\u2713' : '';
+      }
+      if (optionEls[activeIndex]?.id) {
+        triggerEl.setAttribute('aria-activedescendant', optionEls[activeIndex].id);
+      }
+    }
+
+    function setValue(code) {
+      selectedCode = code;
+      triggerEl.value = code;
+      valueEl.textContent = getLanguageLabel(code);
+      const idx = VT.LANGUAGES.findIndex((lang) => lang.code === code);
+      if (idx >= 0) activeIndex = idx;
+      updateOptionStates();
+    }
+
+    function isOpen() {
+      return !menuEl.hidden && triggerEl.getAttribute('aria-expanded') === 'true';
+    }
+
+    function close(restoreFocus = false) {
+      clearInactivityTimer();
+      if (!isOpen() && openDropdown !== controller) return;
+      menuEl.hidden = true;
+      triggerEl.setAttribute('aria-expanded', 'false');
+      if (openDropdown === controller) {
+        openDropdown = null;
+        startFooterRotation();
+      }
+      if (restoreFocus) triggerEl.focus?.();
+    }
+
+    function open() {
+      if (openDropdown && openDropdown !== controller) openDropdown.close(false);
+      const idx = VT.LANGUAGES.findIndex((lang) => lang.code === selectedCode);
+      activeIndex = idx >= 0 ? idx : 0;
+      updateOptionStates();
+      menuEl.hidden = false;
+      triggerEl.setAttribute('aria-expanded', 'true');
+      openDropdown = controller;
+      // Pause footer DOM churn while the dropdown is open.
+      stopFooterRotation();
+      resetInactivityTimer();
+      optionEls[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+    }
+
+    function selectIndex(index) {
+      const lang = VT.LANGUAGES[index];
+      if (!lang) return;
+      setValue(lang.code);
+      close(true);
+      void onSelect(lang.code);
+    }
+
+    function moveActive(nextIndex) {
+      if (!optionEls.length) return;
+      activeIndex = Math.max(0, Math.min(optionEls.length - 1, nextIndex));
+      updateOptionStates();
+      optionEls[activeIndex]?.scrollIntoView?.({ block: 'nearest' });
+      resetInactivityTimer();
+    }
+
+    function handleKeydown(event) {
+      const key = event?.key;
+      if (!isOpen()) {
+        if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' || key === ' ') {
+          event.preventDefault?.();
+          open();
+        }
+        return;
+      }
+      if (key === 'Escape') {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        close(true);
+      } else if (key === 'ArrowDown') {
+        event.preventDefault?.();
+        moveActive(activeIndex + 1);
+      } else if (key === 'ArrowUp') {
+        event.preventDefault?.();
+        moveActive(activeIndex - 1);
+      } else if (key === 'Home') {
+        event.preventDefault?.();
+        moveActive(0);
+      } else if (key === 'End') {
+        event.preventDefault?.();
+        moveActive(optionEls.length - 1);
+      } else if (key === 'Enter' || key === ' ') {
+        event.preventDefault?.();
+        selectIndex(activeIndex);
+      } else {
+        resetInactivityTimer();
+      }
+    }
+
+    function containsTarget(target) {
+      if (!target) return false;
+      if (target === triggerEl || target === menuEl) return true;
+      if (triggerEl.contains?.(target) || menuEl.contains?.(target)) return true;
+      const wrapper = triggerEl.parentElement;
+      return Boolean(wrapper && (target === wrapper || wrapper.contains?.(target)));
+    }
+
+    menuEl.textContent = '';
+    menuEl.hidden = true;
+    for (let i = 0; i < VT.LANGUAGES.length; i++) {
+      const lang = VT.LANGUAGES[i];
+      const opt = document.createElement('li');
+      opt.id = `${menuEl.id || triggerEl.id}-opt-${i}`;
+      opt.className = 'vt-select-option';
+      opt.setAttribute('role', 'option');
+      opt.setAttribute('data-value', lang.code);
+      opt.setAttribute('aria-selected', 'false');
+
+      const label = document.createElement('span');
+      label.textContent = lang.name;
+      const check = document.createElement('span');
+      check.className = 'vt-select-check';
+      check.setAttribute('aria-hidden', 'true');
+      opt.append(label, check);
+
+      opt.addEventListener('mouseenter', () => {
+        activeIndex = i;
+        updateOptionStates();
+        resetInactivityTimer();
+      });
+      opt.addEventListener('click', (event) => {
+        event?.stopPropagation?.();
+        selectIndex(i);
+      });
+      menuEl.appendChild(opt);
+      optionEls.push(opt);
+      checkEls.push(check);
+    }
+
+    triggerEl.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      if (isOpen()) close(false);
+      else open();
+    });
+    triggerEl.addEventListener('keydown', handleKeydown);
+    for (const evtName of ['scroll', 'wheel', 'mousemove', 'pointermove']) {
+      menuEl.addEventListener(evtName, () => {
+        if (isOpen()) resetInactivityTimer();
+      });
+    }
+
+    const controller = {
+      setValue,
+      open,
+      close,
+      isOpen,
+      containsTarget,
+      handleKeydown,
+      clearInactivityTimer,
+      getOptions: () => optionEls
+    };
+    return controller;
+  }
+
+  function closeOpenDropdown(restoreFocus = false) {
+    if (openDropdown) openDropdown.close(restoreFocus);
   }
 
   function getActiveKey() {
@@ -279,8 +473,10 @@
       showError('');
     }
 
-    myLangSelect.value = settings.myLang;
-    replyLangSelect.value = settings.replyLang;
+    if (myLangDropdown) myLangDropdown.setValue(settings.myLang);
+    else myLangTrigger.value = settings.myLang;
+    if (replyLangDropdown) replyLangDropdown.setValue(settings.replyLang);
+    else replyLangTrigger.value = settings.replyLang;
     freeModeButton.setAttribute('aria-pressed', String(!settings.aiMode));
     aiModeButton.setAttribute('aria-pressed', String(Boolean(settings.aiMode)));
     aiPanel.hidden = !settings.aiMode;
@@ -403,7 +599,7 @@
             return;
           }
           await loadKeys();
-    void verifyActiveKeyHealth();
+          void verifyActiveKeyHealth();
         } catch (error) {
           showError(error.message || 'Could not update model.');
         }
@@ -443,6 +639,14 @@
         ...(targetId ? { id: targetId } : {})
       });
       if (!res?.ok || !res.health || !res.id) return;
+      const existing = savedKeys.find((entry) => entry.id === res.id);
+      if (
+        existing
+        && (existing.health?.status || 'ok') === res.health.status
+        && (existing.health?.reason || '') === res.health.reason
+      ) {
+        return;
+      }
       savedKeys = savedKeys.map((entry) => entry.id === res.id ? { ...entry, health: res.health } : entry);
       renderKeys();
       renderState();
@@ -467,20 +671,57 @@
 
   async function init() {
     attachHairlinePointer(brandMark);
-    populateSelect(myLangSelect);
-    populateSelect(replyLangSelect);
+    myLangDropdown = createLanguageDropdown(myLangTrigger, myLangList, async (code) => {
+      settings = await VT.storage.saveSettings({ myLang: code });
+      renderState();
+      renderFooterTip(false);
+      startFooterRotation();
+    });
+    replyLangDropdown = createLanguageDropdown(replyLangTrigger, replyLangList, async (code) => {
+      settings = await VT.storage.saveSettings({ replyLang: code });
+      renderState();
+    });
+    const onOutsideClick = (event) => {
+      if (!openDropdown) return;
+      const target = event?.target;
+      if (openDropdown.containsTarget(target)) return;
+      if (target?.tagName === 'LABEL' && target.getAttribute?.('for') && (
+        (openDropdown === myLangDropdown && target.getAttribute('for') === 'my-lang')
+        || (openDropdown === replyLangDropdown && target.getAttribute('for') === 'reply-lang')
+      )) {
+        return;
+      }
+      closeOpenDropdown(false);
+    };
+    const onDocumentKeydown = (event) => {
+      if (openDropdown && event?.key === 'Escape') {
+        openDropdown.handleKeydown(event);
+      }
+    };
+    const cleanupOnUnload = () => {
+      stopFooterRotation();
+      closeOpenDropdown(false);
+    };
+    document.addEventListener?.('click', onOutsideClick);
+    document.addEventListener?.('keydown', onDocumentKeydown, true);
+
     settings = await VT.storage.getSettings();
     renderState();
     renderFooterTip(false);
     startFooterRotation();
     if (typeof root.addEventListener === 'function') {
-      root.addEventListener('unload', stopFooterRotation);
-      root.addEventListener('pagehide', stopFooterRotation);
+      root.addEventListener('unload', cleanupOnUnload);
+      root.addEventListener('pagehide', cleanupOnUnload);
     }
     VT.popupFooter = {
       renderFooterTip,
       stopFooterRotation,
       getTipIndex: () => footerTipIndex
+    };
+    VT.popupDropdowns = {
+      myLang: myLangDropdown,
+      replyLang: replyLangDropdown,
+      closeAll: closeOpenDropdown
     };
     await loadKeys();
     void verifyActiveKeyHealth();
@@ -495,16 +736,6 @@
     if (footerNext) {
       footerNext.addEventListener('click', () => stepFooterTip(1));
     }
-    myLangSelect.addEventListener('change', async () => {
-      settings = await VT.storage.saveSettings({ myLang: myLangSelect.value });
-      renderState();
-      renderFooterTip(false);
-      startFooterRotation();
-    });
-    replyLangSelect.addEventListener('change', async () => {
-      settings = await VT.storage.saveSettings({ replyLang: replyLangSelect.value });
-      renderState();
-    });
     freeModeButton.addEventListener('click', () => setMode(false));
     aiModeButton.addEventListener('click', () => setMode(true));
     addKeyToggle.addEventListener('click', () => {

@@ -67,6 +67,15 @@ class FakeElement {
     this.attributes[name] = String(value);
   }
 
+  getAttribute(name) {
+    return Object.prototype.hasOwnProperty.call(this.attributes, name) ? this.attributes[name] : null;
+  }
+
+  contains(target) {
+    if (target === this) return true;
+    return this.children.some((child) => child && typeof child.contains === 'function' && child.contains(target));
+  }
+
   appendChild(child) {
     this.children.push(child);
     return child;
@@ -82,10 +91,17 @@ class FakeElement {
     this.listeners.set(type, listeners);
   }
 
-  async dispatch(type) {
+  async dispatch(type, event = {}) {
+    const payload = {
+      target: this,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.propagationStopped = true; },
+      ...event
+    };
     for (const listener of this.listeners.get(type) || []) {
-      await listener({ target: this });
+      await listener(payload);
     }
+    return payload;
   }
 
   focus() {}
@@ -93,7 +109,8 @@ class FakeElement {
 
 function createPopup(initialSettings = {}, options = {}) {
   const ids = [
-    'master-toggle', 'brand-mark', 'status-dot', 'status-badge', 'my-lang', 'reply-lang',
+    'master-toggle', 'brand-mark', 'status-dot', 'status-badge',
+    'my-lang', 'my-lang-list', 'reply-lang', 'reply-lang-list',
     'mode-free', 'mode-ai', 'ai-panel', 'ai-keys',
     'add-key-toggle', 'add-key-row', 'api-key-input', 'toggle-key-visibility',
     'manual-key-fields', 'manual-provider', 'custom-key-name', 'add-key', 'ai-error',
@@ -131,15 +148,24 @@ function createPopup(initialSettings = {}, options = {}) {
     }
   };
   const windowListeners = new Map();
+  const documentListeners = new Map();
   let nextIntervalId = 1;
   const activeIntervals = new Map();
+  let nextTimerId = 1;
+  const trackedTimeouts = new Map();
+  const useTrackedTimeouts = Boolean(options.trackTimeouts);
   const sandbox = {
     globalThis: null,
     chrome,
     document: {
       getElementById: (id) => elements.get(id),
       createElement: (tagName) => new FakeElement(tagName),
-      createElementNS: (_ns, tagName) => new FakeElement(tagName)
+      createElementNS: (_ns, tagName) => new FakeElement(tagName),
+      addEventListener(type, fn) {
+        const list = documentListeners.get(type) || [];
+        list.push(fn);
+        documentListeners.set(type, list);
+      }
     },
     addEventListener(type, fn) {
       const list = windowListeners.get(type) || [];
@@ -155,8 +181,18 @@ function createPopup(initialSettings = {}, options = {}) {
     clearInterval(id) {
       activeIntervals.delete(id);
     },
-    setTimeout,
-    clearTimeout
+    setTimeout: useTrackedTimeouts
+      ? (fn, ms) => {
+        const id = nextTimerId++;
+        trackedTimeouts.set(id, { fn, ms });
+        return id;
+      }
+      : setTimeout,
+    clearTimeout: useTrackedTimeouts
+      ? (id) => {
+        trackedTimeouts.delete(id);
+      }
+      : clearTimeout
   };
   sandbox.globalThis = sandbox;
 
@@ -177,7 +213,9 @@ function createPopup(initialSettings = {}, options = {}) {
     elements,
     keys,
     windowListeners,
+    documentListeners,
     activeIntervals,
+    trackedTimeouts,
     get settings() { return settings; }
   };
 }
@@ -324,9 +362,14 @@ test('Add API Key sits above saved keys without box styling and 2-tip footer wit
   assert.equal(popup.activeIntervals.size, 1);
   assert.equal(Array.from(popup.activeIntervals.values())[0].ms, 4500);
 
-  // Changing My Language updates footer immediately without reopening popup
-  popup.elements.get('my-lang').value = 'hinglish';
-  await popup.elements.get('my-lang').dispatch('change');
+  // Changing My Language via custom dropdown updates footer immediately without reopening popup
+  await popup.elements.get('my-lang').dispatch('click');
+  assert.equal(popup.elements.get('my-lang-list').hidden, false);
+  const hinglishOpt = popup.elements.get('my-lang-list').children.find((c) => c.getAttribute('data-value') === 'hinglish');
+  assert.ok(hinglishOpt);
+  await hinglishOpt.dispatch('click');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(popup.elements.get('my-lang-list').hidden, true);
   assert.equal(footerTip.children[0].textContent, 'Text select karke ');
   assert.equal(footerTip.children[1].className, 'vt-mini-badge is-read');
   assert.equal(footerTip.children[2].textContent, ' par click karo');
@@ -429,5 +472,94 @@ test('popup reflects revoked/invalid and quota-exhausted key health in red and o
   const updatedDetails = popup.elements.get('ai-keys').children[0].children[1];
   assert.equal(updatedDetails.children[0].children[1].classList.contains('is-quota'), true);
   assert.equal(updatedDetails.children[2].textContent, 'Limit reached');
+  popup.sandbox.VT.popupFooter.stopFooterRotation();
+});
+
+test('language dropdown stays open with paused footer rotation, resets 50s inactivity timer on interaction, and closes on outside click/Escape/idle', async () => {
+  const popup = createPopup({ aiMode: false, myLang: 'en' }, { trackTimeouts: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  const trigger = popup.elements.get('my-lang');
+  const menu = popup.elements.get('my-lang-list');
+  assert.equal(menu.hidden, true);
+  assert.equal(popup.activeIntervals.size, 1);
+
+  await trigger.dispatch('click');
+  assert.equal(menu.hidden, false);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(popup.activeIntervals.size, 0, 'footer rotation pauses while dropdown is open');
+  assert.equal(popup.trackedTimeouts.size, 1);
+  const firstTimerEntry = Array.from(popup.trackedTimeouts.entries())[0];
+  assert.equal(firstTimerEntry[1].ms, 50000);
+
+  // Scroll resets the 50s inactivity timer
+  await menu.dispatch('scroll');
+  assert.equal(popup.trackedTimeouts.has(firstTimerEntry[0]), false);
+  assert.equal(popup.trackedTimeouts.size, 1);
+  const secondTimerEntry = Array.from(popup.trackedTimeouts.entries())[0];
+  assert.equal(secondTimerEntry[1].ms, 50000);
+
+  // Mousemove resets the 50s inactivity timer
+  await menu.dispatch('mousemove');
+  assert.equal(popup.trackedTimeouts.has(secondTimerEntry[0]), false);
+  const thirdTimerEntry = Array.from(popup.trackedTimeouts.entries())[0];
+  assert.equal(thirdTimerEntry[1].ms, 50000);
+
+  // ArrowDown moves active highlight and resets timer
+  await trigger.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(popup.trackedTimeouts.has(thirdTimerEntry[0]), false);
+  assert.equal(menu.hidden, false);
+
+  // 50s inactivity timeout closes dropdown and resumes footer rotation
+  const [{ fn: idleClose }] = Array.from(popup.trackedTimeouts.values());
+  idleClose();
+  assert.equal(menu.hidden, true);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(popup.activeIntervals.size, 1);
+
+  // Escape closes dropdown cleanly
+  await trigger.dispatch('click');
+  assert.equal(menu.hidden, false);
+  for (const fn of popup.documentListeners.get('keydown') || []) {
+    fn({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  }
+  assert.equal(menu.hidden, true);
+
+  // Outside click closes dropdown cleanly
+  await trigger.dispatch('click');
+  assert.equal(menu.hidden, false);
+  for (const fn of popup.documentListeners.get('click') || []) {
+    fn({ target: new FakeElement('div') });
+  }
+  assert.equal(menu.hidden, true);
+
+  popup.sandbox.VT.popupFooter.stopFooterRotation();
+  popup.sandbox.VT.popupDropdowns.closeAll();
+});
+
+test('verifyActiveKeyHealth skips redundant ai-keys re-render when health is unchanged', async () => {
+  const popup = createPopup({ aiMode: true, enabled: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  popup.elements.get('api-key-input').value = `AIzaSy${'D'.repeat(33)}`;
+  await popup.elements.get('add-key').dispatch('click');
+  const aiKeys = popup.elements.get('ai-keys');
+  const initialRowRef = aiKeys.children[0];
+  const key = popup.keys[0];
+
+  popup.sandbox.chrome.runtime.sendMessage = async (message) => {
+    if (message.action === 'CHECK_AI_KEY_HEALTH') {
+      return {
+        ok: true,
+        id: key.id,
+        health: { status: 'ok', reason: '', checkedAt: Date.now() }
+      };
+    }
+    return { ok: true };
+  };
+  await popup.elements.get('mode-ai').dispatch('click');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(aiKeys.children[0], initialRowRef, 'unchanged health must not rebuild ai-keys DOM');
   popup.sandbox.VT.popupFooter.stopFooterRotation();
 });

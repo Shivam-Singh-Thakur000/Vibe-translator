@@ -785,7 +785,6 @@
       const cardH = rect.height || 120;
       const headerRect = header.getBoundingClientRect ? header.getBoundingClientRect() : { bottom: rect.top + 42 };
       const bodyTopOffset = Math.max(32, Math.round(headerRect.bottom - rect.top));
-      const bodyH = Math.max(40, Math.round(cardH - bodyTopOffset));
 
       const reduced = prefersReducedMotion();
       const clothApi = VT.clothMesh;
@@ -879,7 +878,6 @@
       const activeCardRect = el.getBoundingClientRect ? el.getBoundingClientRect() : rect;
       const headerWidth = Math.max(120, Math.round(activeHeaderRect.width || cardW));
       const pinStartLeft = activeHeaderRect.width > 0 ? activeHeaderRect.left : origLeft;
-      const pinStartRight = activeHeaderRect.width > 0 ? activeHeaderRect.right : (origLeft + headerWidth);
       const pinStartBottom = activeHeaderRect.width > 0 ? activeHeaderRect.bottom : (origTop + bodyTopOffset);
       const seamBodyH = Math.max(40, Math.round((activeCardRect.bottom || (origTop + cardH)) - pinStartBottom));
 

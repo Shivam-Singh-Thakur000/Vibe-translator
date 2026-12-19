@@ -43,11 +43,27 @@
       <div class="vt-language-stack">
         <div class="vt-field">
           <label for="my-lang">My Language</label>
-          <select id="my-lang"></select>
+          <div class="vt-lang-select">
+            <button id="my-lang" type="button" class="vt-select-trigger" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="my-lang-list">
+              <span class="vt-select-value">English</span>
+              <svg class="vt-select-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.5 4.5 6 8l3.5-3.5"/>
+              </svg>
+            </button>
+            <ul id="my-lang-list" class="vt-select-menu" role="listbox" aria-label="My Language" hidden></ul>
+          </div>
         </div>
         <div class="vt-field">
           <label for="reply-lang">Reply Language</label>
-          <select id="reply-lang"></select>
+          <div class="vt-lang-select">
+            <button id="reply-lang" type="button" class="vt-select-trigger" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="reply-lang-list">
+              <span class="vt-select-value">Spanish</span>
+              <svg class="vt-select-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.5 4.5 6 8l3.5-3.5"/>
+              </svg>
+            </button>
+            <ul id="reply-lang-list" class="vt-select-menu" role="listbox" aria-label="Reply Language" hidden></ul>
+          </div>
         </div>
       </div>
 
