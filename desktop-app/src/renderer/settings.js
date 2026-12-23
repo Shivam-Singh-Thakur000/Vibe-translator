@@ -344,6 +344,8 @@
       const modelVal = document.createElement('span');
       modelVal.className = 'vt-select-value';
       const chev = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      chev.setAttribute('width', '12');
+      chev.setAttribute('height', '12');
       chev.setAttribute('viewBox', '0 0 12 12');
       chev.setAttribute('fill', 'none');
       chev.setAttribute('stroke', 'currentColor');
