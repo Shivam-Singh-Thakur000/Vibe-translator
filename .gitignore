@@ -9,6 +9,12 @@ AUDIT.md
 /playwright-report/
 /local-test-artifacts/
 /dist/
+node_modules/
+desktop-app/dist/
+desktop-app/release/
+*.tsbuildinfo
+.cache/
+tmp/
 
 AGENTS.md
 PLAN.md

@@ -19,6 +19,7 @@
   let activeRequestId = 0;
   let inFlightDraftRequestId = null;
   let lastDraftTriggerAt = null;
+  let heartbeatTimerId = null;
   const translationThrottle = { lastStartedAt: null };
 
   function allowTranslationRequest(now, state) {
@@ -225,6 +226,8 @@
           VT.ui.hideDraftWaveOverlay?.(true);
           VT.ui.hideTooltip();
         }
+        pingDesktopHeartbeat(true);
+        syncHeartbeatLoop();
       });
     } catch (error) {
       if (isExtensionContextInvalidated(error)) {
@@ -787,5 +790,62 @@
     });
   });
 
+  let lastHeartbeatActive = false;
+
+  function pingDesktopHeartbeat(urgent = false) {
+    if (!api.runtime?.sendMessage) return;
+    const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : false;
+    const visible = typeof document.visibilityState === 'string' ? document.visibilityState === 'visible' : false;
+    const active = Boolean(settings.enabled && focused && visible);
+    if (!active && !lastHeartbeatActive) return;
+    lastHeartbeatActive = active;
+    try {
+      const res = api.runtime.sendMessage({
+        action: VT.ACTIONS.DESKTOP_HEARTBEAT,
+        active,
+        enabled: Boolean(settings.enabled),
+        urgent
+      });
+      if (res && typeof res.catch === 'function') res.catch(() => {});
+    } catch {
+      // Extension context may be invalidated after an extension update.
+    }
+  }
+
+  function syncHeartbeatLoop() {
+    if (heartbeatTimerId !== null && typeof clearInterval === 'function') {
+      clearInterval(heartbeatTimerId);
+      heartbeatTimerId = null;
+    }
+    const visible = typeof document.visibilityState === 'string' ? document.visibilityState === 'visible' : false;
+    const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : false;
+    if (!settings.enabled || !visible || !focused) return;
+    if (typeof setInterval === 'function') {
+      heartbeatTimerId = setInterval(() => pingDesktopHeartbeat(false), 3500);
+    }
+  }
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', () => {
+      pingDesktopHeartbeat(true);
+      syncHeartbeatLoop();
+    }, { passive: true });
+    window.addEventListener('blur', () => {
+      syncHeartbeatLoop();
+    }, { passive: true });
+  }
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      pingDesktopHeartbeat(true);
+      syncHeartbeatLoop();
+    }, { passive: true });
+  }
+
   settingsReady = initSettings();
+  if (settingsReady && typeof settingsReady.then === 'function') {
+    settingsReady.then(() => {
+      pingDesktopHeartbeat(true);
+      syncHeartbeatLoop();
+    }).catch(() => {});
+  }
 })(globalThis);

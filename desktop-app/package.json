@@ -1,0 +1,68 @@
+{
+  "name": "vibe-translator-desktop",
+  "productName": "Vibe-Translator",
+  "version": "1.0.0",
+  "description": "Zero-server Windows desktop overlay translator with system tray persistence, WinRT OCR, and smart browser extension handoff.",
+  "main": "src/main/main.js",
+  "author": "Shivam Singh Thakur",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "icons": "node scripts/generate-icons.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "build": "npm run icons && electron-builder --win",
+    "build:portable": "npm run icons && electron-builder --win portable",
+    "build:nsis": "npm run icons && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.vibetranslator.desktop",
+    "productName": "Vibe-Translator",
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../browser-extension/shared",
+        "to": "ext-shared/shared",
+        "filter": ["constants.js", "ai-key-utils.js"]
+      },
+      {
+        "from": "../browser-extension/background",
+        "to": "ext-shared/background",
+        "filter": ["cache.js", "ai-router.js", "engines/*.js"]
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "Vibe-Translator-${version}-${arch}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Vibe-Translator"
+    }
+  }
+}

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self';">
+  <title>Vibe-Translator Overlay</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #F4F4F5;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    .vt-overlay-shell {
+      padding: 8px;
+      height: 100%;
+      display: flex;
+    }
+    .vt-card {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      padding: 11px 13px;
+      border-radius: 12px;
+      background: rgba(13, 15, 20, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.1),
+        0 14px 32px rgba(0, 0, 0, 0.58);
+      animation: vt-pop 140ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+    }
+    @keyframes vt-pop {
+      from { opacity: 0; transform: translateY(4px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .vt-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      -webkit-app-region: drag;
+      cursor: grab;
+      user-select: none;
+    }
+    .vt-meta {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .vt-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #F4F4F5;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .vt-info-wrap {
+      position: relative;
+      display: inline-flex;
+      -webkit-app-region: no-drag;
+    }
+    .vt-info-btn {
+      width: 17px;
+      height: 17px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #1B1F2A;
+      color: #A1A1AA;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .vt-info-btn:hover { color: #F4F4F5; border-color: rgba(255, 255, 255, 0.28); }
+    .vt-info-popover {
+      position: absolute;
+      top: calc(100% + 6px);
+      left: 0;
+      z-index: 20;
+      min-width: 140px;
+      max-width: 230px;
+      padding: 6px 9px;
+      border-radius: 8px;
+      background: #181B24;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6);
+      font-size: 11px;
+      color: #F4F4F5;
+      line-height: 1.35;
+      white-space: normal;
+      word-break: break-word;
+    }
+    .vt-info-popover[hidden] { display: none; }
+    .vt-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      -webkit-app-region: no-drag;
+    }
+    .vt-btn {
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: #1B1F2A;
+      color: #A1A1AA;
+      font: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .vt-btn:hover { background: #232836; color: #F4F4F5; border-color: rgba(255, 255, 255, 0.2); }
+    .vt-btn.is-close { width: 22px; padding: 0; font-size: 14px; line-height: 1; }
+    .vt-btn.is-copied { color: #4ADE80; background: rgba(34, 197, 94, 0.14); border-color: rgba(34, 197, 94, 0.34); }
+    .vt-body {
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: #F4F4F5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 260px;
+      overflow-y: auto;
+      padding-right: 4px;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(244, 244, 245, 0.24) transparent;
+    }
+    .vt-body.is-error { color: #FB923C; font-size: 12.5px; }
+    .vt-body::-webkit-scrollbar { width: 5px; }
+    .vt-body::-webkit-scrollbar-thumb { background: rgba(244, 244, 245, 0.24); border-radius: 999px; }
+    .vt-shimmer-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 4px 0;
+    }
+    .vt-shimmer {
+      height: 10px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, rgba(255,255,255,0.06) 20%, rgba(244,244,245,0.22) 50%, rgba(255,255,255,0.06) 80%);
+      background-size: 200% 100%;
+      animation: vt-shimmer 1.15s linear infinite;
+    }
+    .vt-shimmer.is-short { width: 64%; }
+    @keyframes vt-shimmer {
+      from { background-position: 200% 0; }
+      to { background-position: -200% 0; }
+    }
+    .vt-vibe {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-left: 8px;
+      border-left: 2px solid rgba(244, 244, 245, 0.32);
+      font-size: 11.5px;
+      color: #A1A1AA;
+    }
+    .vt-vibe[hidden] { display: none; }
+    .vt-tone {
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: #1B1F2A;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #E4E4E7;
+      font-size: 10.5px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .vt-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 7px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 10.5px;
+      font-weight: 500;
+      color: #A1A1AA;
+    }
+    .vt-footer[hidden] { display: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .vt-card { animation: none; }
+      .vt-shimmer { animation: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="vt-overlay-shell">
+    <div id="overlay-card" class="vt-card">
+      <div class="vt-header">
+        <div class="vt-meta">
+          <span id="overlay-title" class="vt-title">Vibe-Translator</span>
+          <div class="vt-info-wrap" id="info-wrap" hidden>
+            <button id="info-btn" class="vt-info-btn" type="button" aria-label="Engine details" aria-expanded="false">i</button>
+            <div id="info-popover" class="vt-info-popover" hidden></div>
+          </div>
+        </div>
+        <div class="vt-actions">
+          <button id="copy-btn" class="vt-btn" type="button" hidden>Copy</button>
+          <button id="close-btn" class="vt-btn is-close" type="button" aria-label="Close">×</button>
+        </div>
+      </div>
+
+      <div id="overlay-body" class="vt-body"></div>
+
+      <div id="vibe-row" class="vt-vibe" hidden>
+        <span id="tone-badge" class="vt-tone" hidden></span>
+        <span id="vibe-note"></span>
+      </div>
+
+      <div id="overlay-footer" class="vt-footer" hidden>
+        <span id="lang-pair"></span>
+        <span>Esc</span>
+      </div>
+    </div>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>
