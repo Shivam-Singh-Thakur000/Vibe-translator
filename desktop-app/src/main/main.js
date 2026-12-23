@@ -19,6 +19,7 @@ const { createCoordinator } = require('./coordinator');
 const { createBridgeServer } = require('./bridge-server');
 const { createWinHelper } = require('./win-helper');
 const { captureSelectedOrAllText, runReplyDraftFlow } = require('./clipboard-flow');
+const { createBadgeController, isTerminalProcess } = require('./badge-controller');
 
 const REPLY_HOTKEY = 'CommandOrControl+Shift+Space';
 const TRANSLATE_HOTKEY = 'CommandOrControl+Shift+T';
@@ -33,15 +34,20 @@ if (!gotLock) {
   let coordinator;
   let bridgeServer;
   let winHelper;
+  let badgeController;
   let tray = null;
   let settingsWin = null;
   let overlayWin = null;
+  let selectionBadgeWin = null;
+  let replyBadgeWin = null;
   let pillWin = null;
   let ocrWin = null;
   let isQuitting = false;
   let pillHideTimer = null;
   let ttlTimer = null;
   let busy = false;
+  let selectionProbing = false;
+  let escapeRegistered = false;
   let activeOcrDisplay = null;
   let bridgeStatus = { ok: false, port: 47821 };
   let lastOverlayAnchor = { x: 200, y: 200 };
@@ -61,15 +67,11 @@ if (!gotLock) {
   }
 
   function applyStartupSetting(enabled) {
-    // Only register login item for packaged executables to avoid broken dev paths.
     if (!app.isPackaged || process.platform !== 'win32') {
       return { applied: false, reason: 'dev-mode-guarded', openAtLogin: Boolean(enabled) };
     }
     try {
-      app.setLoginItemSettings({
-        openAtLogin: Boolean(enabled),
-        args: ['--hidden']
-      });
+      app.setLoginItemSettings({ openAtLogin: Boolean(enabled), args: ['--hidden'] });
       return { applied: true, openAtLogin: Boolean(enabled) };
     } catch (err) {
       return { applied: false, reason: err?.message || 'failed', openAtLogin: Boolean(enabled) };
@@ -112,6 +114,10 @@ if (!gotLock) {
       tray.setContextMenu(contextMenu);
     }
 
+    if (badgeController && (!decision.enabled || decision.mode === 'yielding')) {
+      badgeController.hideAll();
+    }
+
     if (settingsWin && !settingsWin.isDestroyed()) {
       settingsWin.webContents.send('vt:state-changed', buildRendererState(decision));
     }
@@ -132,16 +138,38 @@ if (!gotLock) {
     };
   }
 
+  function syncEscapeShortcut() {
+    const needsEscape = Boolean(
+      (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) ||
+      (selectionBadgeWin && !selectionBadgeWin.isDestroyed() && selectionBadgeWin.isVisible())
+    );
+    if (needsEscape && !escapeRegistered) {
+      try {
+        escapeRegistered = globalShortcut.register('Escape', () => {
+          hideOverlay();
+          badgeController?.hideSelectionBadge();
+        });
+      } catch {
+        escapeRegistered = false;
+      }
+    } else if (!needsEscape && escapeRegistered) {
+      try {
+        globalShortcut.unregister('Escape');
+      } catch {}
+      escapeRegistered = false;
+    }
+  }
+
   function createSettingsWindow() {
     settingsWin = new BrowserWindow({
-      width: 440,
-      height: 680,
-      minWidth: 400,
-      minHeight: 560,
+      width: 416,
+      height: 672,
+      minWidth: 380,
+      minHeight: 540,
       frame: false,
       titleBarStyle: 'hidden',
       show: false,
-      backgroundColor: '#0D0F14',
+      backgroundColor: '#09090B',
       icon: path.join(assetsDir, 'icon.ico'),
       webPreferences: {
         preload: preloadPath,
@@ -158,7 +186,6 @@ if (!gotLock) {
       }
     });
 
-    // Strict requirement: clicking X hides to System Tray instead of quitting.
     settingsWin.on('close', (event) => {
       if (!isQuitting) {
         event.preventDefault();
@@ -194,24 +221,111 @@ if (!gotLock) {
     }
   }
 
-  function clampWindowBounds(x, y, width, height) {
-    const display = screen.getDisplayNearestPoint({ x, y });
+  function clampWindowBounds(x, y, width, height, margin = 8) {
+    const display = screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) });
     const area = display.workArea;
-    const margin = 12;
     const clampedX = Math.max(area.x + margin, Math.min(x, area.x + area.width - width - margin));
     const clampedY = Math.max(area.y + margin, Math.min(y, area.y + area.height - height - margin));
-    return { x: Math.round(clampedX), y: Math.round(clampedY), width, height };
+    return { x: Math.round(clampedX), y: Math.round(clampedY), width: Math.round(width), height: Math.round(height) };
+  }
+
+  function ensureBadgeWindow(kind) {
+    const isReply = kind === 'reply';
+    let win = isReply ? replyBadgeWin : selectionBadgeWin;
+    if (win && !win.isDestroyed()) return win;
+
+    // focusable: false (WS_EX_NOACTIVATE) ensures clicking the V icon never steals focus from WhatsApp/Discord.
+    win = new BrowserWindow({
+      width: 54,
+      height: 44,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      focusable: false,
+      resizable: false,
+      hasShadow: false,
+      show: false,
+      backgroundColor: '#00000000',
+      webPreferences: {
+        preload: preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    });
+    win.setAlwaysOnTop(true, 'floating');
+    win.loadFile(path.join(rendererDir, 'badge.html'));
+    win.on('closed', () => {
+      if (isReply) replyBadgeWin = null;
+      else selectionBadgeWin = null;
+      syncEscapeShortcut();
+    });
+    if (isReply) replyBadgeWin = win;
+    else selectionBadgeWin = win;
+    return win;
+  }
+
+  function renderBadgeWindows(badgeState) {
+    const settings = settingsStore.getSettings();
+    // Selection V ↓ badge
+    if (badgeState.selection.visible) {
+      const win = ensureBadgeWindow('selection');
+      const dipPt = screen.screenToDipPoint({ x: badgeState.selection.x, y: badgeState.selection.y });
+      const bounds = clampWindowBounds(dipPt.x + 10, dipPt.y + 10, 54, 44);
+      win.setBounds(bounds);
+      const send = () => {
+        if (!win.isDestroyed()) {
+          win.webContents.send('vt:badge-data', {
+            role: 'read',
+            loading: false,
+            label: `Translate → ${translator.getLanguageName(settings.myLang)}`
+          });
+          win.showInactive();
+          syncEscapeShortcut();
+        }
+      };
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+      else send();
+    } else if (selectionBadgeWin && !selectionBadgeWin.isDestroyed() && selectionBadgeWin.isVisible()) {
+      selectionBadgeWin.hide();
+      syncEscapeShortcut();
+    }
+
+    // Reply V ↗ badge anchored inside focused editable box
+    if (badgeState.reply.visible && badgeState.reply.anchor) {
+      const win = ensureBadgeWindow('reply');
+      const a = badgeState.reply.anchor;
+      const bounds = clampWindowBounds(a.x - 6, a.y - 6, 54, 44, 4);
+      win.setBounds(bounds);
+      const send = () => {
+        if (!win.isDestroyed()) {
+          win.webContents.send('vt:badge-data', {
+            role: 'replace',
+            loading: false,
+            label: `Reply → ${translator.getLanguageName(settings.replyLang)}`
+          });
+          win.showInactive();
+        }
+      };
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+      else send();
+    } else if (replyBadgeWin && !replyBadgeWin.isDestroyed() && replyBadgeWin.isVisible()) {
+      replyBadgeWin.hide();
+    }
   }
 
   function ensureOverlayWindow() {
     if (overlayWin && !overlayWin.isDestroyed()) return overlayWin;
+    // focusable: false keeps WhatsApp/Discord focused while card is open and buttons remain clickable.
     overlayWin = new BrowserWindow({
-      width: 380,
+      width: 376,
       height: 170,
       frame: false,
       transparent: true,
       alwaysOnTop: true,
       skipTaskbar: true,
+      focusable: false,
       resizable: false,
       hasShadow: false,
       show: false,
@@ -225,29 +339,32 @@ if (!gotLock) {
     });
     overlayWin.setAlwaysOnTop(true, 'floating');
     overlayWin.loadFile(path.join(rendererDir, 'overlay.html'));
-    overlayWin.on('blur', () => {
-      if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
-        overlayWin.hide();
-      }
-    });
     overlayWin.on('closed', () => {
       overlayWin = null;
+      syncEscapeShortcut();
     });
     return overlayWin;
   }
 
-  function showOverlayAt(anchor, data) {
+  function hideOverlay() {
+    if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
+      overlayWin.hide();
+    }
+    syncEscapeShortcut();
+  }
+
+  function showOverlayAt(dipAnchor, data) {
     const win = ensureOverlayWindow();
-    lastOverlayAnchor = anchor || screen.getCursorScreenPoint();
-    const bounds = clampWindowBounds(lastOverlayAnchor.x + 12, lastOverlayAnchor.y + 16, 380, 172);
+    lastOverlayAnchor = dipAnchor || screen.getCursorScreenPoint();
+    const bounds = clampWindowBounds(lastOverlayAnchor.x + 10, lastOverlayAnchor.y + 14, 376, 172);
     win.setBounds(bounds);
     const send = () => {
       if (!win.isDestroyed()) {
         win.webContents.send('vt:overlay-data', data);
         if (!win.isVisible()) {
-          win.show();
-          win.focus();
+          win.showInactive();
         }
+        syncEscapeShortcut();
       }
     };
     if (win.webContents.isLoading()) {
@@ -260,8 +377,8 @@ if (!gotLock) {
   function ensurePillWindow() {
     if (pillWin && !pillWin.isDestroyed()) return pillWin;
     pillWin = new BrowserWindow({
-      width: 240,
-      height: 56,
+      width: 260,
+      height: 52,
       frame: false,
       transparent: true,
       alwaysOnTop: true,
@@ -294,7 +411,7 @@ if (!gotLock) {
     }
     const win = ensurePillWindow();
     const cursor = screen.getCursorScreenPoint();
-    const bounds = clampWindowBounds(cursor.x + 14, cursor.y - 54, 240, 56);
+    const bounds = clampWindowBounds(cursor.x + 12, cursor.y - 48, 260, 52);
     win.setBounds(bounds);
     const send = () => {
       if (!win.isDestroyed()) {
@@ -313,6 +430,12 @@ if (!gotLock) {
         pillHideTimer = null;
       }, autoHideMs);
     }
+  }
+
+  function pointInsideWindow(win, dipPt) {
+    if (!win || win.isDestroyed() || !win.isVisible()) return false;
+    const b = win.getBounds();
+    return dipPt.x >= b.x && dipPt.x <= b.x + b.width && dipPt.y >= b.y && dipPt.y <= b.y + b.height;
   }
 
   function openOcrSelector() {
@@ -361,51 +484,64 @@ if (!gotLock) {
     });
   }
 
-  async function handleInstantTranslate() {
+  async function translateIntoFloatingCard(text, anchorDip) {
+    const settings = settingsStore.getSettings();
+    const targetLang = settings.myLang;
+    showOverlayAt(anchorDip, {
+      status: 'loading',
+      sourceText: text,
+      targetLangLabel: translator.getLanguageName(targetLang)
+    });
+    const res = await translator.translateText({
+      text,
+      sourceLang: 'auto',
+      targetLang,
+      direction: 'incoming'
+    });
+    if (!res || !res.ok) {
+      showOverlayAt(anchorDip, {
+        status: 'error',
+        error: res?.error || 'Translation unavailable'
+      });
+      return;
+    }
+    showOverlayAt(anchorDip, {
+      status: 'ready',
+      translation: res.translation,
+      sourceLangLabel: res.sourceLangLabel,
+      targetLangLabel: res.targetLangLabel,
+      engine: res.engine,
+      modelTag: res.modelTag,
+      tone: res.tone,
+      vibeNote: res.vibeNote || res.vibe_note || ''
+    });
+  }
+
+  async function handleInstantTranslate(prefilledText = '', anchorDip = null) {
     const decision = coordinator.getState();
     if (!decision.enabled || decision.mode === 'yielding' || busy) return;
     busy = true;
-    const anchor = screen.getCursorScreenPoint();
+    const anchor = anchorDip || screen.getCursorScreenPoint();
     try {
-      const captured = await captureSelectedOrAllText({
-        clipboard,
-        copy: () => winHelper.copy(),
-        allowSelectAll: false
-      });
-      if (!captured.ok || !captured.text.trim()) {
-        showPill({ phase: 'warn', text: 'Select text first' }, 1800);
-        return;
-      }
-      const settings = settingsStore.getSettings();
-      const targetLang = settings.myLang;
-      showOverlayAt(anchor, {
-        status: 'loading',
-        sourceText: captured.text.trim(),
-        targetLangLabel: translator.getLanguageName(targetLang)
-      });
-      const res = await translator.translateText({
-        text: captured.text.trim(),
-        sourceLang: 'auto',
-        targetLang,
-        direction: 'incoming'
-      });
-      if (!res || !res.ok) {
-        showOverlayAt(anchor, {
-          status: 'error',
-          error: res?.error || 'Translation unavailable'
+      let text = typeof prefilledText === 'string' ? prefilledText.trim() : '';
+      if (!text) {
+        const focusRes = await winHelper.getFocusInfo().catch(() => null);
+        const focus = focusRes?.focus || {};
+        if (focus.isPassword) return;
+        const captured = await captureSelectedOrAllText({
+          clipboard,
+          copy: () => winHelper.copy(focus.hwnd || 0),
+          uiaSelectedText: focus.selectedText || '',
+          allowSelectAll: false
         });
+        text = captured.ok ? captured.text.trim() : '';
+      }
+      if (!text) {
+        showPill({ phase: 'warn', text: 'No text to translate' }, 1800);
         return;
       }
-      showOverlayAt(anchor, {
-        status: 'ready',
-        translation: res.translation,
-        sourceLangLabel: res.sourceLangLabel,
-        targetLangLabel: res.targetLangLabel,
-        engine: res.engine,
-        modelTag: res.modelTag,
-        tone: res.tone,
-        vibeNote: res.vibeNote || res.vibe_note || ''
-      });
+      badgeController?.hideSelectionBadge();
+      await translateIntoFloatingCard(text, anchor);
     } catch (err) {
       showOverlayAt(anchor, {
         status: 'error',
@@ -416,17 +552,29 @@ if (!gotLock) {
     }
   }
 
-  async function handleReplyDraft() {
+  async function handleReplyDraft(forcedHwnd = 0) {
     const decision = coordinator.getState();
     if (!decision.enabled || decision.mode === 'yielding' || busy) return;
     busy = true;
+    const anchor = screen.getCursorScreenPoint();
     try {
+      const focusRes = await winHelper.getFocusInfo().catch(() => null);
+      const focus = focusRes?.focus || {};
+      if (focus.isPassword) return;
+
+      const targetHwnd = forcedHwnd || focus.hwnd || 0;
+      const isEditable = forcedHwnd ? true : Boolean(focus.isEditable);
       const settings = settingsStore.getSettings();
+      const targetLangName = translator.getLanguageName(settings.replyLang);
+
       const outcome = await runReplyDraftFlow({
         clipboard,
-        copy: () => winHelper.copy(),
-        selectAllCopy: () => winHelper.selectAllCopy(),
-        paste: () => winHelper.paste(),
+        isEditable,
+        uiaSelectedText: focus.selectedText || '',
+        targetLangName,
+        copy: () => winHelper.copy(targetHwnd),
+        selectAllCopy: () => winHelper.selectAllCopy(targetHwnd),
+        paste: () => winHelper.paste(targetHwnd),
         translate: (text) => translator.translateText({
           text,
           sourceLang: 'auto',
@@ -438,11 +586,59 @@ if (!gotLock) {
           showPill({ phase, text }, phase === 'done' ? 1600 : 0);
         }
       });
+
+      if (outcome.mode === 'readonly_fallback' && outcome.text) {
+        await translateIntoFloatingCard(outcome.text, anchor);
+        return;
+      }
       if (!outcome.ok) {
-        showPill({ phase: 'warn', text: outcome.error || 'Focus a reply box or select text' }, 2200);
+        showPill({ phase: 'warn', text: outcome.error || 'No text to translate' }, 2000);
       }
     } finally {
       busy = false;
+    }
+  }
+
+  async function handleSelectionGesture(snap) {
+    const decision = coordinator.getState();
+    if (!decision.enabled || decision.mode === 'yielding' || busy || selectionProbing) return;
+    const dipPt = screen.screenToDipPoint({ x: snap.mouse?.x || 0, y: snap.mouse?.y || 0 });
+    if (
+      pointInsideWindow(overlayWin, dipPt) ||
+      pointInsideWindow(selectionBadgeWin, dipPt) ||
+      pointInsideWindow(replyBadgeWin, dipPt) ||
+      pointInsideWindow(settingsWin, dipPt)
+    ) {
+      return;
+    }
+
+    selectionProbing = true;
+    try {
+      let selected = typeof snap.selectedText === 'string' ? snap.selectedText.trim() : '';
+      if (!selected && !isTerminalProcess(snap.process) && ((snap.mouse?.drag || 0) >= 8 || (snap.mouse?.clicks || 0) >= 2)) {
+        const cap = await captureSelectedOrAllText({
+          clipboard,
+          copy: () => winHelper.copy(snap.hwnd || 0),
+          allowSelectAll: false,
+          waitMs: 110
+        });
+        selected = cap.ok ? cap.text.trim() : '';
+      }
+      if (selected) {
+        badgeController.showSelectionBadge({
+          text: selected,
+          hwnd: snap.hwnd || 0,
+          isEditable: Boolean(snap.isEditable),
+          x: snap.mouse?.x || 0,
+          y: snap.mouse?.y || 0
+        });
+      } else {
+        badgeController.hideSelectionBadge();
+      }
+    } catch {
+      badgeController?.hideSelectionBadge();
+    } finally {
+      selectionProbing = false;
     }
   }
 
@@ -453,10 +649,8 @@ if (!gotLock) {
       ocrWin = null;
     }
     if (!rect || rect.width < 8 || rect.height < 8) return;
-    // Wait briefly so the translucent selection overlay is completely gone before capture.
     await new Promise((r) => setTimeout(r, 90));
 
-    // Convert DIP region coordinates to physical pixels for Win32/GDI+ CopyFromScreen.
     const sf = display.scaleFactor || 1;
     const physRect = {
       x: Math.round((display.bounds.x + rect.x) * sf),
@@ -493,29 +687,7 @@ if (!gotLock) {
         });
         return;
       }
-      const res = await translator.translateText({
-        text: extracted,
-        sourceLang: 'auto',
-        targetLang: settings.myLang,
-        direction: 'incoming'
-      });
-      if (!res || !res.ok) {
-        showOverlayAt(anchor, {
-          status: 'error',
-          error: res?.error || 'Translation unavailable'
-        });
-        return;
-      }
-      showOverlayAt(anchor, {
-        status: 'ready',
-        translation: res.translation,
-        sourceLangLabel: res.sourceLangLabel,
-        targetLangLabel: res.targetLangLabel,
-        engine: res.engine,
-        modelTag: res.modelTag || 'OCR',
-        tone: res.tone,
-        vibeNote: res.vibeNote || res.vibe_note || ''
-      });
+      await translateIntoFloatingCard(extracted, anchor);
     } catch (err) {
       showOverlayAt(anchor, {
         status: 'error',
@@ -589,6 +761,19 @@ if (!gotLock) {
       }
     });
 
+    ipcMain.on('vt:badge-click', (_e, role) => {
+      const state = badgeController.getState();
+      if (role === 'replace') {
+        const hwnd = state.reply.hwnd || 0;
+        void handleReplyDraft(hwnd);
+        return;
+      }
+      if (state.selection.visible && state.selection.text) {
+        const dipPt = screen.screenToDipPoint({ x: state.selection.x, y: state.selection.y });
+        void handleInstantTranslate(state.selection.text, dipPt);
+      }
+    });
+
     ipcMain.on('vt:win-minimize', () => {
       if (settingsWin && !settingsWin.isDestroyed()) settingsWin.minimize();
     });
@@ -596,19 +781,23 @@ if (!gotLock) {
       if (settingsWin && !settingsWin.isDestroyed()) settingsWin.hide();
     });
 
-    ipcMain.on('vt:overlay-close', () => {
-      if (overlayWin && !overlayWin.isDestroyed()) overlayWin.hide();
-    });
+    ipcMain.on('vt:overlay-close', () => hideOverlay());
     ipcMain.handle('vt:overlay-copy', (_e, text) => {
       if (typeof text === 'string') clipboard.writeText(text);
       return { ok: true };
     });
     ipcMain.on('vt:overlay-resize', (_e, rawHeight) => {
       if (!overlayWin || overlayWin.isDestroyed()) return;
-      const h = Math.max(120, Math.min(460, Math.round(Number(rawHeight) || 170)));
+      const h = Math.max(120, Math.min(480, Math.round(Number(rawHeight) || 170)));
       const [x, y] = overlayWin.getPosition();
       const [w] = overlayWin.getSize();
       overlayWin.setBounds(clampWindowBounds(x, y, w, h));
+    });
+    ipcMain.on('vt:overlay-move', (_e, delta) => {
+      if (!overlayWin || overlayWin.isDestroyed() || !delta) return;
+      const [x, y] = overlayWin.getPosition();
+      const [w, h] = overlayWin.getSize();
+      overlayWin.setBounds(clampWindowBounds(x + (Number(delta.dx) || 0), y + (Number(delta.dy) || 0), w, h));
     });
 
     ipcMain.on('vt:ocr-region', (_e, rect) => void handleOcrRegion(rect));
@@ -642,15 +831,10 @@ if (!gotLock) {
     app.quit();
   }
 
-  app.on('second-instance', () => {
-    showSettingsWindow();
-  });
-
-  // Never exit automatically when windows are hidden/closed.
+  app.on('second-instance', () => showSettingsWindow());
   app.on('window-all-closed', (e) => {
     if (!isQuitting) e.preventDefault?.();
   });
-
   app.on('before-quit', () => {
     isQuitting = true;
     coordinator?.dispose();
@@ -668,7 +852,6 @@ if (!gotLock) {
     });
     const settings = settingsStore.load();
 
-    // Auto-startup ON by default on first run for packaged builds.
     if (!settings.firstRunComplete) {
       settingsStore.saveSettings({ firstRunComplete: true, startWithWindows: true });
       applyStartupSetting(true);
@@ -677,6 +860,10 @@ if (!gotLock) {
     }
 
     translator = await createTranslator({ settingsStore });
+
+    badgeController = createBadgeController({
+      onChange: (badgeState) => renderBadgeWindows(badgeState)
+    });
 
     coordinator = createCoordinator({
       hotkey: REPLY_HOTKEY,
@@ -709,11 +896,42 @@ if (!gotLock) {
     bridgeStatus = await bridgeServer.start();
 
     winHelper = createWinHelper({
+      hostPid: process.pid,
       onForeground: ({ processName, title }) => {
         const lower = String(processName || '').toLowerCase();
-        // Ignore self-focus on the Settings/Overlay window so background app state stays steady.
         if (lower === 'vibe-translator.exe' || lower === 'electron.exe') return;
+        badgeController.hideSelectionBadge();
         coordinator.setForegroundWindow({ processName, title });
+      },
+      onFocusChange: (snap) => {
+        const decision = coordinator.getState();
+        const desktopActive = Boolean(decision.enabled && decision.mode !== 'yielding');
+        const physRect = snap?.rect && snap.rect.w > 20 && snap.rect.h > 12
+          ? screen.screenToDipRect(null, { x: snap.rect.x, y: snap.rect.y, width: snap.rect.w, height: snap.rect.h })
+          : null;
+        const dipRect = physRect ? { x: physRect.x, y: physRect.y, w: physRect.width, h: physRect.height } : null;
+        badgeController.updateFocus({
+          hwnd: snap?.hwnd || 0,
+          processName: snap?.process || '',
+          isEditable: Boolean(snap?.isEditable),
+          isPassword: Boolean(snap?.isPassword),
+          rect: dipRect,
+          desktopActive
+        });
+      },
+      onSelectionGesture: (snap) => void handleSelectionGesture(snap),
+      onMouseDown: (pt) => {
+        const dipPt = screen.screenToDipPoint({ x: pt.x || 0, y: pt.y || 0 });
+        if (!pointInsideWindow(selectionBadgeWin, dipPt)) {
+          badgeController.hideSelectionBadge();
+        }
+        if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible() && !pointInsideWindow(overlayWin, dipPt)) {
+          hideOverlay();
+        }
+      },
+      onDismiss: () => {
+        badgeController.hideSelectionBadge();
+        hideOverlay();
       }
     });
     winHelper.start();
@@ -723,7 +941,6 @@ if (!gotLock) {
     createSettingsWindow();
     updateTrayAndBroadcast(coordinator.evaluate(true));
 
-    // Low-overhead TTL sweep reclaims Ctrl+Shift+Space if a browser exits without blurring.
     ttlTimer = setInterval(() => {
       const state = coordinator.getState();
       if (state.inBrowser && state.mode === 'yielding') {

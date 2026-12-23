@@ -4,7 +4,15 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const readline = require('node:readline');
 
-function createWinHelper({ onForeground, onError } = {}) {
+function createWinHelper({
+  hostPid = process.pid,
+  onForeground,
+  onFocusChange,
+  onSelectionGesture,
+  onMouseDown,
+  onDismiss,
+  onError
+} = {}) {
   let proc = null;
   let rl = null;
   let nextId = 1;
@@ -30,7 +38,8 @@ function createWinHelper({ onForeground, onError } = {}) {
       '-ExecutionPolicy',
       'Bypass',
       '-File',
-      scriptPath
+      scriptPath,
+      String(hostPid || 0)
     ], {
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe']
@@ -53,9 +62,26 @@ function createWinHelper({ onForeground, onError } = {}) {
       if (msg.type === 'fg') {
         onForeground?.({
           pid: msg.pid || 0,
+          hwnd: msg.hwnd || 0,
           processName: msg.process || '',
           title: msg.title || ''
         });
+        return;
+      }
+      if (msg.type === 'focus_change') {
+        onFocusChange?.(msg);
+        return;
+      }
+      if (msg.type === 'sel_gesture') {
+        onSelectionGesture?.(msg);
+        return;
+      }
+      if (msg.type === 'mousedown') {
+        onMouseDown?.(msg);
+        return;
+      }
+      if (msg.type === 'dismiss') {
+        onDismiss?.(msg);
         return;
       }
       if (msg.type === 'res' && typeof msg.id === 'number') {
@@ -122,9 +148,10 @@ function createWinHelper({ onForeground, onError } = {}) {
   return {
     start,
     isReady: () => ready,
-    copy: () => sendCommand('copy', {}, 3500),
-    selectAllCopy: () => sendCommand('select_all_copy', {}, 4000),
-    paste: () => sendCommand('paste', {}, 3500),
+    copy: (hwnd = 0) => sendCommand('copy', { hwnd }, 3500),
+    selectAllCopy: (hwnd = 0) => sendCommand('select_all_copy', { hwnd }, 4000),
+    paste: (hwnd = 0) => sendCommand('paste', { hwnd }, 3500),
+    getFocusInfo: () => sendCommand('get_focus_info', {}, 2500),
     ocr: (rect) => sendCommand('ocr', rect, 12000),
     stop
   };

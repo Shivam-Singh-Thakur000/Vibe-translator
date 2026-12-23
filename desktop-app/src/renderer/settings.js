@@ -24,6 +24,26 @@
   document.getElementById('win-min').addEventListener('click', () => api.windowMinimize());
   document.getElementById('win-close').addEventListener('click', () => api.windowHide());
 
+  const brandMark = document.getElementById('brand-mark');
+  if (brandMark) {
+    brandMark.addEventListener('pointermove', (e) => {
+      const rect = brandMark.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
+      const ny = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1));
+      brandMark.style.setProperty('--vt-px', `${((nx + 1) * 50).toFixed(1)}%`);
+      brandMark.style.setProperty('--vt-py', `${((ny + 1) * 50).toFixed(1)}%`);
+      brandMark.style.setProperty('--vt-sheen', '1');
+      brandMark.style.setProperty('--vt-tilt-x', `${(-ny * 5).toFixed(2)}deg`);
+      brandMark.style.setProperty('--vt-tilt-y', `${(nx * 6).toFixed(2)}deg`);
+    });
+    brandMark.addEventListener('pointerleave', () => {
+      brandMark.style.setProperty('--vt-sheen', '0');
+      brandMark.style.setProperty('--vt-tilt-x', '0deg');
+      brandMark.style.setProperty('--vt-tilt-y', '0deg');
+    });
+  }
+
   const PROVIDER_OPTIONS = [
     { value: 'gemini', label: 'Gemini' },
     { value: 'openai', label: 'OpenAI' },

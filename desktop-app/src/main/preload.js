@@ -21,11 +21,16 @@ contextBridge.exposeInMainWorld('vtDesktop', {
   windowHide: () => ipcRenderer.send('vt:win-hide'),
   onStateChanged: (cb) => subscribe('vt:state-changed', cb),
 
-  // Overlay card API
+  // Floating V badges (Selection & Reply)
+  onBadgeData: (cb) => subscribe('vt:badge-data', cb),
+  badgeClick: (role) => ipcRenderer.send('vt:badge-click', role),
+
+  // Overlay card API (focus-safe move + resize + copy + close)
   onOverlayData: (cb) => subscribe('vt:overlay-data', cb),
   overlayClose: () => ipcRenderer.send('vt:overlay-close'),
   overlayCopy: (text) => ipcRenderer.invoke('vt:overlay-copy', text),
   overlayResize: (height) => ipcRenderer.send('vt:overlay-resize', height),
+  overlayMove: (delta) => ipcRenderer.send('vt:overlay-move', delta),
 
   // Pill toast API
   onPillData: (cb) => subscribe('vt:pill-data', cb),

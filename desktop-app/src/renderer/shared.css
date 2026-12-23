@@ -1,19 +1,19 @@
-/* Vibe-Translator Desktop · Monochrome Carbon & Chalk White */
+/* Hallmark · Monochrome Carbon & Chalk White · 1:1 with Browser Extension */
 
 :root {
-  --vt-bg: #0D0F14;
-  --vt-surface: #14171F;
-  --vt-surface-raised: #1B1F2A;
-  --vt-surface-hover: #232836;
+  --vt-bg: #09090B;
+  --vt-surface: #111113;
+  --vt-surface-raised: #18181B;
+  --vt-surface-hover: #222226;
   --vt-border: rgba(255, 255, 255, 0.08);
   --vt-border-strong: rgba(255, 255, 255, 0.16);
-  --vt-specular: rgba(255, 255, 255, 0.09);
+  --vt-specular: rgba(255, 255, 255, 0.11);
   --vt-text: #F4F4F5;
   --vt-muted: #A1A1AA;
   --vt-subtle: #71717A;
   --vt-chalk: #F4F4F5;
   --vt-chalk-hover: #FFFFFF;
-  --vt-ink-dark: #0D0F14;
+  --vt-ink-dark: #09090B;
   --vt-green: #22C55E;
   --vt-green-text: #4ADE80;
   --vt-sky: #38BDF8;
@@ -84,7 +84,7 @@ body.vt-app-body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #0A0C10;
+  background: #09090B;
   border-bottom: 1px solid var(--vt-border);
   -webkit-app-region: drag;
   flex-shrink: 0;
@@ -196,10 +196,47 @@ body.vt-app-body {
   min-width: 0;
 }
 
-.vt-logo-svg {
-  width: 32px;
-  height: 32px;
+.vt-logo-btn {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+  cursor: pointer;
+}
+
+.vt-hairline-face {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+  transform: perspective(180px) rotateX(var(--vt-tilt-x, 0deg)) rotateY(var(--vt-tilt-y, 0deg));
+  transition: transform 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.vt-hairline-sheen {
+  position: absolute;
+  inset: 0;
+  opacity: var(--vt-sheen, 0);
+  background: radial-gradient(30px circle at var(--vt-px, 50%) var(--vt-py, 50%), rgba(244, 244, 245, 0.2), transparent 70%);
+  transition: opacity 150ms ease;
+}
+
+.vt-logo-svg {
+  width: 27px;
+  height: 27px;
+  display: block;
 }
 
 .vt-brand-text {
@@ -478,7 +515,7 @@ body.vt-app-body {
   max-height: 196px;
   overflow-y: auto;
   border-radius: 9px;
-  background: #181B24;
+  background: var(--vt-surface-raised);
   border: 1px solid var(--vt-border-strong);
   box-shadow:
     inset 0 1px 0 var(--vt-specular),
@@ -837,7 +874,7 @@ body.vt-app-body {
   color: var(--vt-subtle);
   text-align: center;
   border-top: 1px solid var(--vt-border);
-  background: #0A0C10;
+  background: #09090B;
   flex-shrink: 0;
 }
 

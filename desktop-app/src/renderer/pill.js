@@ -7,7 +7,7 @@
 
   window.vtDesktop.onPillData((data) => {
     if (!data) return;
-    pill.className = 'vt-pill';
+    pill.className = 'vt-toast';
     if (data.phase === 'loading') {
       spinner.hidden = false;
     } else if (data.phase === 'done') {
