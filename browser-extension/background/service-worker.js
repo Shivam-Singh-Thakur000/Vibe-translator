@@ -20,93 +20,6 @@ import {
 const VT = globalThis.VT;
 const api = VT.EXT_API;
 let aiKeyAddQueue = Promise.resolve();
-let bridgeNextAttemptAt = 0;
-let bridgeFailCount = 0;
-let bridgeActiveTabId = null;
-let bridgeLastSentActive = null;
-
-function sendDesktopHeartbeat(active, tabId = null, force = false) {
-  const now = Date.now();
-  if (!force && now < bridgeNextAttemptAt) return;
-  if (typeof fetch !== 'function') return;
-  const payload = {
-    active: Boolean(active),
-    enabled: Boolean(active),
-    tabId: typeof tabId === 'number' ? tabId : null,
-    ts: now
-  };
-  bridgeLastSentActive = Boolean(active);
-  // Extension-only users never have the desktop bridge listening; fail completely silently.
-  fetch(VT.DESKTOP_BRIDGE_URL, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-VT-Client': 'browser-extension'
-    },
-    body: JSON.stringify(payload)
-  })
-    .then((res) => {
-      if (res && res.ok) {
-        bridgeFailCount = 0;
-        bridgeNextAttemptAt = 0;
-      } else {
-        throw new Error('bridge unavailable');
-      }
-    })
-    .catch(() => {
-      bridgeFailCount = Math.min(bridgeFailCount + 1, 3);
-      const backoffMs = bridgeFailCount === 1 ? 5000 : bridgeFailCount === 2 ? 10000 : 15000;
-      bridgeNextAttemptAt = Date.now() + backoffMs;
-    });
-}
-
-function handleContentHeartbeat(message, sender) {
-  const tabId = typeof sender?.tab?.id === 'number' ? sender.tab.id : null;
-  const isActive = Boolean(message?.active && message?.enabled);
-  if (isActive && tabId !== null) bridgeActiveTabId = tabId;
-  else if (!isActive && tabId !== null && bridgeActiveTabId === tabId) bridgeActiveTabId = null;
-  if (!isActive && bridgeLastSentActive !== true) return;
-  const stateChanged = bridgeLastSentActive !== isActive;
-  sendDesktopHeartbeat(isActive, tabId, stateChanged && message?.urgent === true);
-}
-
-if (api.tabs?.onActivated) {
-  api.tabs.onActivated.addListener((info) => {
-    if (bridgeActiveTabId !== null && info?.tabId !== bridgeActiveTabId) {
-      bridgeActiveTabId = null;
-      sendDesktopHeartbeat(false, info?.tabId ?? null, true);
-    }
-  });
-}
-
-if (api.tabs?.onRemoved) {
-  api.tabs.onRemoved.addListener((tabId) => {
-    if (tabId === bridgeActiveTabId) {
-      bridgeActiveTabId = null;
-      sendDesktopHeartbeat(false, null, true);
-    }
-  });
-}
-
-if (api.windows?.onFocusChanged) {
-  const noneId = api.windows.WINDOW_ID_NONE ?? -1;
-  api.windows.onFocusChanged.addListener((windowId) => {
-    if (windowId === noneId && bridgeActiveTabId !== null) {
-      sendDesktopHeartbeat(false, null, true);
-    }
-  });
-}
-
-if (api.storage?.onChanged) {
-  api.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== 'local' || !changes.settings) return;
-    const enabled = changes.settings.newValue?.enabled !== false;
-    if (!enabled && bridgeLastSentActive === true) {
-      bridgeActiveTabId = null;
-      sendDesktopHeartbeat(false, null, true);
-    }
-  });
-}
 
 function clearTranslationCaches() {
   clearAiRouterMemory();
@@ -429,11 +342,6 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   if (action === 'DELETE_AI_KEY' || action === 'SET_AI_KEY_MODEL') {
     return replyAsync(sendResponse, updateAiKey(message));
-  }
-  if (action === VT.ACTIONS.DESKTOP_HEARTBEAT) {
-    handleContentHeartbeat(message, sender);
-    safeReply(sendResponse, { ok: true });
-    return false;
   }
   if (action !== VT.ACTIONS.TRANSLATE_TEXT) return false;
   return replyAsync(sendResponse, handleTranslateText(message));
